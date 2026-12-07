@@ -1,16 +1,9 @@
 import { useEffect, useState } from "react";
 import { createClient, type Session } from "@supabase/supabase-js";
+import { api, setToken } from "./lib/api";
+import LandscapeTab from "./landscape/LandscapeTab";
 const CONFIG_OK = !!(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY && import.meta.env.VITE_API_BASE_URL);
 const sb = CONFIG_OK ? createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY) : (null as unknown as ReturnType<typeof createClient>);
-const API = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
-let token = "";
-const fetchApi = (u: string, o: RequestInit) => fetch(u, o).catch(() => { throw new Error("Cannot reach the API. Check VITE_API_BASE_URL and that FRONTEND_URL on the backend matches this site."); });
-async function api(path: string, method = "GET", body?: unknown, extra: Record<string, string> = {}) {
-  const r = await fetchApi(API + path, { method, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", ...extra }, body: body ? JSON.stringify(body) : undefined });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.detail || r.statusText);
-  return j;
-}
 const KEYS: Record<string, string> = { po_supplier: "PO: invalid supplier", po_dup: "PO: duplicate", inv_sync: "Inventory sync", inv_amt: "Invoice mismatch", api_auth: "API auth failure", db_schema: "DB schema mismatch", cfg_missing: "Config missing", job_fail: "Job failure" };
 const NODES: Record<string, [string, number, number]> = { PO: ["Purchase Order", 60, 150], SUP: ["Supplier", 210, 150], INV: ["Inventory", 360, 150], IV: ["Invoice", 510, 150], FIN: ["Finance", 640, 150], API: ["Integration API", 210, 40], JOB: ["Job", 360, 40], CFG: ["Config", 510, 260], DB: ["Database", 640, 260] };
 const EDGES = [["PO", "SUP"], ["SUP", "INV"], ["INV", "IV"], ["IV", "FIN"], ["API", "SUP"], ["JOB", "INV"], ["CFG", "IV"], ["DB", "FIN"]];
@@ -81,7 +74,7 @@ function Shell({ session }: { session: Session }) {
   const [aiText, setAiText] = useState("");
   async function explain() { try { setMsg(""); setAiText("Thinking…"); const r = await api(`/api/incidents/${cur?.id}/ai-explain`, "POST", undefined, aiHeaders()); setAiText(r.text); } catch (e: any) { setAiText(""); setMsg(e.message); } }
   const steps: [string, string, (i: any) => boolean][] = [["investigate", "1 Investigate", i => i.status === "resolved"], ["remediation", "2 Generate fix", i => i.status !== "investigated"], ["approve", "3 Approve", i => i.status !== "proposed"], ["execute", "4 Execute", i => i.status !== "approved"], ["verify", "5 Verify", i => i.status !== "executed"], ["rollback", "Rollback", i => !i.snap || ["open", "resolved"].includes(i.status)]];
-  const tabs = [["dash", "Dashboard"], ["sim", "Simulator"], ["inc", "Incidents"], ["map", "Dependency Map"], ["audit", "Audit"], ["rep", "Reports"], ["settings", "Settings"], ["profile", "Profile"]];
+  const tabs = [["dash", "Dashboard"], ["sim", "Simulator"], ["inc", "Incidents"], ["map", "Dependency Map"], ["land", "Landscape"], ["audit", "Audit"], ["rep", "Reports"], ["settings", "Settings"], ["profile", "Profile"]];
   return <div className="min-h-screen md:flex">
     <nav className="flex gap-1 overflow-x-auto border-b border-neutral-800 bg-neutral-900 p-2 md:block md:w-52 md:border-r md:border-b-0"><div className="hidden p-2 text-lg font-extrabold md:block">ERP <span className="text-lime-300">Doctor</span></div>
       {tabs.map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={`whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm md:block md:w-full ${tab === k ? "bg-lime-300 font-bold text-black" : "text-neutral-400"}`}>{l}</button>)}</nav>
@@ -106,6 +99,7 @@ function Shell({ session }: { session: Session }) {
       {tab === "audit" && <><h1 className="text-2xl font-bold">Audit Logs</h1><div className={card}>{aud.map((a, i) => <div key={i} className="py-1 font-mono text-xs text-neutral-400">{new Date(a.ts * 1000).toLocaleString()} · {a.event}</div>)}</div></>}
       {tab === "rep" && <><h1 className="text-2xl font-bold">Reports</h1><div className="flex gap-2"><button className={fmt === "md" ? pri : btn} onClick={() => setFmt("md")}>Markdown</button><button className={fmt === "json" ? pri : btn} onClick={() => setFmt("json")}>JSON</button>
         <button className={btn} onClick={() => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([rep])); a.download = "erp-doctor-report." + (fmt === "md" ? "md" : "json"); a.click(); }}>Download</button></div><pre className={card + " overflow-auto text-xs"}>{rep}</pre></>}
+      {tab === "land" && <LandscapeTab />}
       {tab === "settings" && <><h1 className="text-2xl font-bold">Settings</h1><AiKey /></>}
       {tab === "profile" && <><h1 className="text-2xl font-bold">Profile</h1><div className={card + " space-y-2"}><p>Name: {session.user.user_metadata?.full_name}</p><p>Email: {session.user.email}</p><button className={btn} onClick={() => sb.auth.signOut()}>Log out</button></div><AiKey /></>}
     </main></div>;
@@ -124,8 +118,8 @@ export default function App() {
   const [recovery, setRecovery] = useState(false);
   useEffect(() => {
     if (!CONFIG_OK) return;
-    sb.auth.getSession().then(({ data }) => { token = data.session?.access_token ?? ""; setS(data.session); });
-    const { data } = sb.auth.onAuthStateChange((ev, n) => { token = n?.access_token ?? ""; setS(n); if (ev === "PASSWORD_RECOVERY") setRecovery(true); });
+    sb.auth.getSession().then(({ data }) => { setToken(data.session?.access_token ?? ""); setS(data.session); });
+    const { data } = sb.auth.onAuthStateChange((ev, n) => { setToken(n?.access_token ?? ""); setS(n); if (ev === "PASSWORD_RECOVERY") setRecovery(true); });
     return () => data.subscription.unsubscribe();
   }, []);
   if (!CONFIG_OK) return <p className="p-8">Missing configuration: set VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY and VITE_API_BASE_URL (see .env.example), then rebuild.</p>;

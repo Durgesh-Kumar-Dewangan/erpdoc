@@ -3,6 +3,7 @@ from fastapi import Depends, FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 import engine as E
 import ai
+from landscape_api import build_router as build_landscape_router
 
 _prod = os.getenv("ENVIRONMENT", "").lower() == "production"
 app = FastAPI(title="ERP Doctor API", docs_url=None if _prod else "/docs", redoc_url=None, openapi_url=None if _prod else "/openapi.json")
@@ -107,3 +108,4 @@ def bl(svc: str): return E.blast(svc.upper())
 def aud(w=Depends(world)): return w["audit"]
 @app.get("/api/reports")
 def rep(fmt: str = "md", w=Depends(world)): return {"format": fmt, "content": E.report(w, fmt)}
+app.include_router(build_landscape_router(current_user, lambda: _eng))
